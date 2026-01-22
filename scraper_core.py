@@ -44,9 +44,11 @@ COLOR_BG = (255, 255, 255)
 COLOR_USERNAME = (0, 0, 0)
 COLOR_TIMESTAMP = (142, 142, 142)
 COLOR_TEXT = (0, 0, 0)
-# Folders
 EMOJI_DIR = "apple-color-emoji-png"
-# EMOJI_CACHE_DIR is redundant now
+# No longer using CDN or cache for emojis
+# EMOJI_CACHE_DIR = "static/emoji_cache"
+# CDN_PRIMARY = "https://cdn.jsdelivr.net/gh/zhdsmy/apple-emoji@ios-18.4/png/160/"
+# CDN_BACKUP = "https://cdn.jsdelivr.net/gh/YOUR_USERNAME/apple-emoji-backup@main/"
 
 def create_circular_avatar(avatar_path: str, size: int) -> Image.Image:
     """Create a circular avatar from an image file."""
@@ -81,24 +83,23 @@ def get_emoji_image(emoji_char, size=20):
     codepoints = []
     for char in emoji_char:
         cp = ord(char)
-        if cp > 127: # Basic check for non-ASCII (emojis)
+        if cp > 127:
             codepoints.append(f"{cp:x}")
     
     if not codepoints:
         return None
     
-    # Apple emojis in the local folder use 'emoji_u' prefix
-    filename = f"emoji_u{'_'.join(codepoints)}.png"
-    local_path = os.path.join(EMOJI_DIR, filename)
+    hex_name = "_".join(codepoints)
+    local_filename = f"emoji_u{hex_name}.png"
+    local_path = os.path.join(EMOJI_DIR, local_filename)
     
     if os.path.exists(local_path):
         try:
             img = Image.open(local_path).convert("RGBA")
-            img = img.resize((size, size), Image.Resampling.LANCZOS)
-            return img
+            return img.resize((size, size), Image.Resampling.LANCZOS)
         except Exception as e:
-            print(f"Error opening local emoji {filename}: {e}")
-    
+            print(f"Error opening local emoji {local_filename}: {e}")
+            
     return None
 
 def draw_text_with_emojis(draw, img, text, pos, font, fill, emoji_size=20):

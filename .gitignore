@@ -1,15 +1,8 @@
 __pycache__/
-*.py[cod]
-*$py.class
-venv/
-.env
-
-# Project specific
 static/screenshots/*.png
+static/avatars/
 static/emoji_cache/
 extracted_comments.csv
 playwright-report/
 test-results/
-.pytest_cache/
-.vscode/
-.idea/
+.env
