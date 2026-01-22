@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Social Scraper | Enterprise Comment Extraction</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>Social Scraper</h1>
+            <p class="subtitle">Extract and visualize comments from Facebook and Instagram</p>
+        </header>
+
+        <section class="card">
+            <label for="links">Post URLs</label>
+            <textarea id="links"
+                placeholder="Paste links here, one per line...&#10;https://www.facebook.com/post/123&#10;https://www.instagram.com/p/abc/"></textarea>
+
+            <div class="input-group" style="margin-top: 1rem; margin-bottom: 1.5rem;">
+                <label for="days-input" style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Days to monitor:</label>
+                <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <input type="number" id="days-input" min="1" max="30" value="5" 
+                           style="width: 80px; padding: 0.75rem; border-radius: 8px; border: 1px solid var(--border); font-family: inherit;">
+                    <span style="color: var(--text-muted); font-size: 0.9rem;">(Includes hours and days up to this limit)</span>
+                </div>
+            </div>
+
+            <div class="button-group">
+                <button id="start-btn">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                    Start Scraping
+                </button>
+                <button id="cancel-btn" style="background-color: #ef4444; color: white; display: none;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                    </svg>
+                    Cancel
+                </button>
+                <button id="clear-btn" style="background-color: var(--accent); color: var(--text);">Clear</button>
+            </div>
+        </section>
+
+        <section id="progress-container" class="card">
+            <label>Scraping Progress</label>
+            <div class="progress-bar-bg">
+                <div id="progress-bar" class="progress-bar-fill"></div>
+            </div>
+            <div id="logs">
+                <div class="log-entry">Waiting for input...</div>
+            </div>
+        </section>
+
+        <section id="summary-section" class="card" style="display: none; margin-bottom: 2rem;">
+            <div style="display: flex; align-items: center; margin-bottom: 1rem;">
+                <label style="margin-bottom: 0;">Link Summary</label>
+            </div>
+            <div class="table-container">
+                <table id="summary-table">
+                    <thead>
+                        <tr>
+                            <th>Platform</th>
+                            <th>Link</th>
+                            <th>Total Comments</th>
+                            <th>Extracted</th>
+                        </tr>
+                    </thead>
+                    <tbody id="summary-body">
+                        <!-- Summary rows will be added here -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="results-container" class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                <label style="margin-bottom: 0;">Extracted Comments</label>
+                <button id="download-btn"
+                    style="background-color: var(--accent); color: var(--text); padding: 0.5rem 1rem; font-size: 0.875rem;"
+                    disabled>
+                    Download CSV
+                </button>
+            </div>
+
+            <div id="results-table-wrapper">
+                <table id="results-table">
+                    <thead>
+                        <tr>
+                            <th>Platform</th>
+                            <th>Username</th>
+                            <th>Time</th>
+                            <th>Comment</th>
+                            <th>Image</th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-body">
+                        <!-- Results will be injected here -->
+                    </tbody>
+                </table>
+                <div id="empty-state" class="empty-state">
+                    No comments extracted yet. Start a scraping session to see results.
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- Image Modal -->
+    <div id="image-modal">
+        <span class="close">&times;</span>
+        <img src="" id="modal-img">
+    </div>
+
+    <script>
+        const startBtn = document.getElementById('start-btn');
+        const cancelBtn = document.getElementById('cancel-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const linksArea = document.getElementById('links');
+        const progressContainer = document.getElementById('progress-container');
+        const logs = document.getElementById('logs');
+        const progressBar = document.getElementById('progress-bar');
+        const resultsBody = document.getElementById('results-body');
+        const emptyState = document.getElementById('empty-state');
+        const downloadBtn = document.getElementById('download-btn');
+        const modal = document.getElementById('image-modal');
+        const daysInput = document.getElementById('days-input');
+        const modalImg = document.getElementById('modal-img');
+        const closeBtn = document.querySelector('.close');
+
+        let eventSource = null;
+
+        startBtn.addEventListener('click', async () => {
+            const links = linksArea.value.trim().split('\n').filter(l => l.trim().length > 0);
+            if (links.length === 0) {
+                alert('Please enter at least one URL');
+                return;
+            }
+
+            // Reset UI
+            startBtn.disabled = true;
+            progressContainer.style.display = 'block';
+            logs.innerHTML = '';
+            progressBar.style.width = '0%';
+            resultsBody.innerHTML = '';
+            emptyState.style.display = 'block';
+            downloadBtn.disabled = true;
+
+            try {
+                const response = await fetch('/scrape', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        links,
+                        days: parseInt(daysInput.value) || 5
+                    })
+                });
+
+                if (!response.ok) throw new Error('Failed to start scraping');
+
+                // Toggle buttons
+                startBtn.style.display = 'none';
+                cancelBtn.style.display = 'flex';
+
+                // Start listening for progress
+                if (eventSource) eventSource.close();
+                eventSource = new EventSource('/progress');
+
+                let linkCount = 0;
+                eventSource.onmessage = (e) => {
+                    const data = JSON.parse(e.data);
+                    if (data.message === 'DONE') {
+                        eventSource.close();
+                        startBtn.style.display = 'flex';
+                        cancelBtn.style.display = 'none';
+                        startBtn.disabled = false;
+                        addLog('Processing complete.');
+                        fetchResults();
+                    } else {
+                        addLog(data.message);
+                        // Simple progress estimate
+                        if (data.message.includes('Processing [')) {
+                            linkCount++;
+                            const percent = (linkCount / links.length) * 100;
+                            progressBar.style.width = `${percent}%`;
+                        }
+                    }
+                };
+
+                eventSource.onerror = () => {
+                    eventSource.close();
+                    startBtn.disabled = false;
+                    addLog('Connection lost.');
+                };
+
+            } catch (err) {
+                alert(err.message);
+                startBtn.disabled = false;
+            }
+        });
+
+        cancelBtn.addEventListener('click', async () => {
+            await fetch('/cancel', { method: 'POST' });
+            cancelBtn.disabled = true;
+            addLog('Sent cancellation request...');
+        });
+
+        clearBtn.addEventListener('click', () => {
+            linksArea.value = '';
+        });
+
+        function addLog(msg) {
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+            entry.textContent = `> ${msg}`;
+            logs.appendChild(entry);
+            logs.scrollTop = logs.scrollHeight;
+        }
+
+        function updateSummaryTable(results) {
+            const summaryBody = document.getElementById('summary-body');
+            const summarySection = document.getElementById('summary-section');
+            summaryBody.innerHTML = '';
+            
+            const summaryData = {};
+            results.forEach(item => {
+                const link = item.link;
+                if (!summaryData[link]) {
+                    summaryData[link] = {
+                        platform: item.platform,
+                        total_comments: item.total_comments || 'N/A',
+                        extracted: 0
+                    };
+                }
+                summaryData[link].extracted++;
+            });
+
+            for (const link in summaryData) {
+                const data = summaryData[link];
+                const row = document.createElement('tr');
+                const badgeClass = data.platform === 'FB' ? 'badge-fb' : 'badge-ig';
+                
+                row.innerHTML = `
+                    <td><span class="platform-badge ${badgeClass}">${data.platform}</span></td>
+                    <td style="max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                        <a href="${link}" target="_blank" style="color: var(--primary); text-decoration: none;">${link}</a>
+                    </td>
+                    <td>${data.total_comments}</td>
+                    <td><strong>${data.extracted}</strong></td>
+                `;
+                summaryBody.appendChild(row);
+            }
+            
+            if (Object.keys(summaryData).length > 0) {
+                summarySection.style.display = 'block';
+            }
+        }
+
+        async function fetchResults() {
+            const response = await fetch('/results');
+            const data = await response.json();
+
+            if (data.length > 0) {
+                emptyState.style.display = 'none';
+                downloadBtn.disabled = false;
+                updateSummaryTable(data);
+
+                data.forEach(item => {
+                    const row = document.createElement('tr');
+                    const badgeClass = item.platform === 'FB' ? 'badge-fb' : 'badge-ig';
+
+                    // Create cells individually to avoid XSS
+                    const platformCell = document.createElement('td');
+                    platformCell.innerHTML = `<span class="platform-badge ${badgeClass}">${item.platform}</span>`;
+
+                    const userCell = document.createElement('td');
+                    const userStrong = document.createElement('strong');
+                    userStrong.textContent = item.username;
+                    userCell.appendChild(userStrong);
+
+                    const timeCell = document.createElement('td');
+                    timeCell.style.color = 'var(--text-muted)';
+                    timeCell.textContent = item.timestamp;
+
+                    const textCell = document.createElement('td');
+                    const commentSnippet = item.text.length > 50 ? item.text.substring(0, 50) + '...' : item.text;
+                    textCell.textContent = commentSnippet;
+                    textCell.title = item.text;
+
+                    const imgCell = document.createElement('td');
+                    const thumbnail = document.createElement('img');
+                    thumbnail.src = `/${item.screenshot}`;
+                    thumbnail.className = 'thumbnail';
+                    thumbnail.onclick = () => showModal(`/${item.screenshot}`);
+                    imgCell.appendChild(thumbnail);
+
+                    row.appendChild(platformCell);
+                    row.appendChild(userCell);
+                    row.appendChild(timeCell);
+                    row.appendChild(textCell);
+                    row.appendChild(imgCell);
+
+                    resultsBody.appendChild(row);
+                });
+            }
+        }
+
+        function showModal(src) {
+            modal.style.display = 'flex';
+            modalImg.src = src;
+        }
+
+        closeBtn.onclick = () => modal.style.display = 'none';
+        modal.onclick = (e) => { if (e.target === modal) modal.style.display = 'none'; };
+
+        downloadBtn.onclick = async () => {
+            const response = await fetch('/results');
+            const data = await response.json();
+
+            // Helper to escape CSV values correctly
+            const escapeCSV = (str) => {
+                if (str == null) return '""';
+                return `"${String(str).replace(/"/g, '""')}"`;
+            };
+
+            let csv = 'Link,Platform,Total Comments,Username,Timestamp,Text,Screenshot\n';
+            data.forEach(r => {
+                csv += `${escapeCSV(r.link)},${escapeCSV(r.platform)},${r.total_comments},${escapeCSV(r.username)},${escapeCSV(r.timestamp)},${escapeCSV(r.text)},${escapeCSV(r.screenshot)}\n`;
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.setAttribute('hidden', '');
+            a.setAttribute('href', url);
+            a.setAttribute('download', 'scraping_results.csv');
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        };
+    </script>
+</body>
+
+</html>
